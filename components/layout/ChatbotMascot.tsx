@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
+import { isChatbotHidden } from "@/lib/layout/chatbot-visibility";
 
 interface ApiMessage {
   role: "user" | "assistant";
@@ -24,6 +26,14 @@ const SUGGESTIONS = [
 ];
 
 export function ChatbotMascot() {
+  const pathname = usePathname();
+  // The assistant has no place on the admin screens or the certificate verification pages
+  // (it covered the bottom-right corner). See lib/layout/chatbot-visibility.ts.
+  if (isChatbotHidden(pathname)) return null;
+  return <ChatbotMascotWidget />;
+}
+
+function ChatbotMascotWidget() {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -159,7 +169,7 @@ export function ChatbotMascot() {
         <div className="chatbot-header">
           <div className="chatbot-header-avatar">
             <Image
-              src="/chatbotmascot.png"
+              src="/chatbotmascot.webp"
               alt="Kio mascot"
               width={120}
               height={120}
@@ -189,7 +199,7 @@ export function ChatbotMascot() {
             <div key={msg.id} className={`chatbot-message chatbot-message--${msg.role}`}>
               {msg.role === "bot" && (
                 <div className="chatbot-bot-avatar">
-                  <Image src="/chatbotmascot.png" alt="Kio" width={80} height={80} quality={100} unoptimized className="chatbot-bot-avatar-img" />
+                  <Image src="/chatbotmascot.webp" alt="Kio" width={80} height={80} quality={100} unoptimized className="chatbot-bot-avatar-img" />
                 </div>
               )}
 
@@ -254,7 +264,7 @@ export function ChatbotMascot() {
           <div className="chatbot-trigger-avatar">
             {videoEnded ? (
               <Image
-                src="/chatbotmascot.png"
+                src="/chatbotmascot.webp"
                 alt="Kio mascot"
                 width={200}
                 height={200}

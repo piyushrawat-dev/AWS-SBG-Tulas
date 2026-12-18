@@ -1,16 +1,43 @@
-import { Resend } from "resend";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import nodemailer from "nodemailer";
 import {
   ApplicationEmailData,
   generateApplicationEmailHtml,
   generateApplicationEmailText,
 } from "./templates/application-confirmation";
+import {
+  CertificateSocialPlatform,
+  CertificateEmailData,
+  generateCertificateEmailHtml,
+  generateCertificateEmailText,
+} from "./templates/certificate-delivery";
+import { getAwardTitle } from "../certificates/award-title";
 
 export interface SendEmailResult {
   success: boolean;
-  provider?: "resend" | "smtp" | "gmail" | "simulated";
+  provider?: "smtp" | "gmail" | "simulated";
   messageId?: string;
   error?: string;
+}
+
+export interface SendCertificateEmailParams extends CertificateEmailData {
+  pdfBuffer: Buffer;
+}
+
+type EmailAttachment = {
+  filename: string;
+  content: Buffer;
+  cid?: string;
+};
+
+function withDisplayName(address: string, displayName?: string): string {
+  if (!displayName) {
+    return address;
+  }
+
+  const email = address.match(/<([^<>]+)>/)?.[1] ?? address;
+  return `${displayName} <${email}>`;
 }
 
 /**
@@ -33,23 +60,89 @@ function createGmailTransporter(user: string, pass: string, port = 465, secure =
 
 /**
  * Sends an official application confirmation email to the applicant.
- * Multi-layer fallback strategy optimized for serverless environments:
- * 1. Gmail SMTP (port 465 -> fallback port 587)
- * 2. Resend REST API (over HTTPS port 443 - zero serverless blocking)
- * 3. Custom SMTP
- * 4. Development simulation
  */
 export async function sendApplicationConfirmationEmail(
   data: ApplicationEmailData
 ): Promise<SendEmailResult> {
-  const { to, fullName } = data;
+  const { to } = data;
   const subject = `Application Received - AWS Student Builder Group (Cohort 2026)`;
   const html = generateApplicationEmailHtml(data);
   const text = generateApplicationEmailText(data);
 
+  return sendGenericEmail({ to, subject, html, text });
+}
+
+/**
+ * Sends an official certificate delivery email.
+ * Meets Phase 8 requirement:
+ * - Student name
+ * - Event name
+ * - Thank-you message
+ * - Verification information
+ * - AWS SBG branding
+ */
+export async function sendCertificateEmail(
+  data: SendCertificateEmailParams
+): Promise<SendEmailResult> {
+  const { to } = data;
+  const subject = getAwardTitle(data.awardTitle)
+    ? `Congratulations on Your Achievement | ${data.eventName}`
+    : `Your Certificate of Participation — ${data.eventName}`;
+  const iconDefinitions: { platform: CertificateSocialPlatform; filename: string }[] = [
+    { platform: "whatsapp", filename: "whatsapp.png" },
+    { platform: "instagram", filename: "instagram.png" },
+    { platform: "meetup", filename: "meetup.png" },
+    { platform: "linkedin", filename: "linkedin.png" },
+  ];
+  const attachments: EmailAttachment[] = [];
+  const iconSources: Partial<Record<CertificateSocialPlatform, string | null>> = {};
+  for (const { platform, filename } of iconDefinitions) {
+    const iconPath = path.join(process.cwd(), "public", "email", "icons", filename);
+    const cid = `certificate-icon-${platform}`;
+    if (existsSync(iconPath)) {
+      attachments.push({ filename, content: readFileSync(iconPath), cid });
+      iconSources[platform] = `cid:${cid}`;
+    } else {
+      iconSources[platform] = null;
+    }
+  }
+
+  const html = generateCertificateEmailHtml(data, { iconSources });
+  const text = generateCertificateEmailText(data);
+
+  return sendGenericEmail({
+    to,
+    subject,
+    html,
+    text,
+    ...(attachments.length > 0 ? { attachments } : {}),
+    fromName: "AWS Student Builder Group",
+  });
+}
+
+/**
+ * Core multi-provider email dispatcher:
+ * 1. Gmail SMTP (port 465 -> fallback port 587)
+ * 2. Custom SMTP
+ * 3. Development simulation
+ */
+async function sendGenericEmail({
+  to,
+  subject,
+  html,
+  text,
+  attachments,
+  fromName,
+}: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: EmailAttachment[];
+  fromName?: string;
+}): Promise<SendEmailResult> {
   const gmailUser = process.env.GMAIL_USER?.trim();
-  const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, ""); // strip spaces from Google app password
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
 
   // ── 1. Gmail SMTP (Serverless Optimized with Port 465 / 587 Failover) ─
   if (gmailUser && gmailPass) {
@@ -64,12 +157,13 @@ export async function sendApplicationConfirmationEmail(
         subject,
         html,
         text,
+        attachments,
       });
 
-      console.log(`[Email/Gmail-465] Confirmation email sent successfully to ${to} (ID: ${info.messageId})`);
+      console.log(`[Email/Gmail-465] Email sent successfully to ${to} (ID: ${info.messageId})`);
       return { success: true, provider: "gmail", messageId: info.messageId };
     } catch (err465: any) {
-      console.warn("[Email/Gmail-465] Port 465 attempt failed, trying port 587 (STARTTLS):", err465.message);
+      console.warn("[Email/Gmail-465] Port 465 attempt failed, trying port 587:", err465.message);
 
       // Attempt 2: Port 587 (STARTTLS)
       try {
@@ -80,30 +174,20 @@ export async function sendApplicationConfirmationEmail(
           subject,
           html,
           text,
+          attachments,
         });
 
-        console.log(`[Email/Gmail-587] Confirmation email sent successfully to ${to} (ID: ${info.messageId})`);
+        console.log(`[Email/Gmail-587] Email sent successfully to ${to} (ID: ${info.messageId})`);
         return { success: true, provider: "gmail", messageId: info.messageId };
       } catch (err587: any) {
         console.error("[Email/Gmail-587] Gmail SMTP failed completely:", err587.message);
-
-        // If Resend API is configured as fallback, try Resend HTTPS API
-        if (resendApiKey) {
-          console.log("[Email/Gmail] Falling back to Resend API over HTTPS...");
-          return await sendViaResend(resendApiKey, to, subject, html, text);
-        }
 
         return { success: false, provider: "gmail", error: `Gmail SMTP failed: ${err587.message}` };
       }
     }
   }
 
-  // ── 2. Resend API Provider (Over HTTPS - 100% Reliable on Vercel) ─────
-  if (resendApiKey) {
-    return await sendViaResend(resendApiKey, to, subject, html, text);
-  }
-
-  // ── 3. Custom SMTP Provider ──────────────────────────────────────────
+  // ── 2. Custom SMTP Provider ──────────────────────────────────────────
   const smtpHost = process.env.SMTP_HOST;
   const smtpUser = process.env.SMTP_USER;
   const smtpPass = process.env.SMTP_PASS;
@@ -120,7 +204,10 @@ export async function sendApplicationConfirmationEmail(
         socketTimeout: 15000,
       });
 
-      const fromAddress = process.env.EMAIL_FROM || `AWS Student Builder Group <${smtpUser}>`;
+      const fromAddress = withDisplayName(
+        process.env.EMAIL_FROM || `AWS Student Builder Group <${smtpUser}>`,
+        fromName
+      );
 
       const info = await transporter.sendMail({
         from: fromAddress,
@@ -128,9 +215,10 @@ export async function sendApplicationConfirmationEmail(
         subject,
         html,
         text,
+        attachments,
       });
 
-      console.log(`[Email/SMTP] Confirmation email sent successfully to ${to} (ID: ${info.messageId})`);
+      console.log(`[Email/SMTP] Email sent successfully to ${to} (ID: ${info.messageId})`);
       return { success: true, provider: "smtp", messageId: info.messageId };
     } catch (err: any) {
       console.error("[Email/SMTP] Error sending email via SMTP:", err);
@@ -138,12 +226,11 @@ export async function sendApplicationConfirmationEmail(
     }
   }
 
-  // ── 4. Missing Credentials Notice ─────────────────────────────────────
+  // ── 3. Simulated Provider (No credentials configured) ────────────────
   console.warn("==================================================================");
-  console.warn("[Email/Warning] No email credentials found in environment variables!");
-  console.warn("Add GMAIL_USER & GMAIL_APP_PASSWORD (or RESEND_API_KEY) in your");
-  console.warn("deployment platform's Environment Variables settings.");
-  console.warn(`Attempted recipient: ${to} (${fullName})`);
+  console.warn("[Email/Simulation] No email credentials configured (GMAIL_USER / SMTP_HOST).");
+  console.warn(`Simulating email delivery to: ${to}`);
+  console.warn(`Subject: ${subject}`);
   console.warn("==================================================================");
 
   return {
@@ -151,39 +238,4 @@ export async function sendApplicationConfirmationEmail(
     provider: "simulated",
     messageId: `sim_${Date.now()}`,
   };
-}
-
-async function sendViaResend(
-  apiKey: string,
-  to: string,
-  subject: string,
-  html: string,
-  text: string
-): Promise<SendEmailResult> {
-  try {
-    const fromAddress =
-      process.env.EMAIL_FROM ||
-      process.env.RESEND_FROM ||
-      "AWS Student Builder Group <onboarding@resend.dev>";
-
-    const resend = new Resend(apiKey);
-    const res = await resend.emails.send({
-      from: fromAddress,
-      to: [to],
-      subject,
-      html,
-      text,
-    });
-
-    if (res.error) {
-      console.error("[Email/Resend] Failed to send email:", res.error);
-      return { success: false, provider: "resend", error: res.error.message };
-    }
-
-    console.log(`[Email/Resend] Confirmation email sent successfully to ${to} (ID: ${res.data?.id})`);
-    return { success: true, provider: "resend", messageId: res.data?.id };
-  } catch (err: any) {
-    console.error("[Email/Resend] Unexpected error:", err);
-    return { success: false, provider: "resend", error: err.message };
-  }
 }

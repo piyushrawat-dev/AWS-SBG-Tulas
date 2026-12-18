@@ -28,6 +28,7 @@ next-env.d.ts
 .env.test.local
 .env.production.local
 .env*.local
+.env.backup.local
 
 # ===========================
 # TypeScript
@@ -98,3 +99,5 @@ logs/
 skills-lock.json
 find-animation-opportunities-report.md
 .vercel
+tmp/
+.kiro

@@ -1,5 +1,7 @@
 import type { Config } from "tailwindcss";
 
+const sbgVar = (name: string) => `rgb(var(--sbg-${name}) / <alpha-value>)`;
+
 const config: Config = {
   darkMode: "class",
   content: [
@@ -50,12 +52,42 @@ const config: Config = {
         warning: "#F59E0B",
         error: "#EF4444",
         info: "#3B82F6",
+        // "Daylight Cloud" light theme (see DESIGN.md). A separate namespace, so
+        // the existing dark pages are untouched until the theme is adopted.
+        sbg: {
+          // Every value is an RGB triplet CSS variable (app/(light)/daylight.css), so
+          // the classes flip in dark mode and still take an alpha (bg-sbg-lilac-100/60).
+          paper: sbgVar("paper"),
+          mist: sbgVar("mist"),
+          ink: sbgVar("ink"),
+          "ink-2": sbgVar("ink-2"),
+          "ink-3": sbgVar("ink-3"),
+          "on-ink": sbgVar("on-ink"),
+          spark: sbgVar("spark"),
+          accent: sbgVar("accent"),
+          "accent-strong": sbgVar("accent-strong"),
+          lilac: {
+            50: sbgVar("lilac-50"),
+            100: sbgVar("lilac-100"),
+            200: sbgVar("lilac-200"),
+            300: sbgVar("lilac-300"),
+            400: sbgVar("lilac-400"),
+            500: sbgVar("lilac-500"),
+            600: sbgVar("lilac-600"),
+            700: sbgVar("lilac-700"),
+            800: sbgVar("lilac-800"),
+            900: sbgVar("lilac-900"),
+          },
+        },
       },
       fontFamily: {
+        "lt-display": ["var(--font-lt-display)", "ui-sans-serif", "system-ui", "sans-serif"],
+        "lt-serif": ["var(--font-lt-serif)", "ui-serif", "Georgia", "serif"],
+        "lt-body": ["var(--font-lt-body)", "ui-sans-serif", "system-ui", "sans-serif"],
+        "lt-mono": ["var(--font-geist-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
         sans: ["var(--font-poppins)", "sans-serif"],
         display: ["var(--font-poppins)", "sans-serif"],
         body: ["var(--font-poppins)", "sans-serif"],
-        podium: ['"FSP DEMO - PODIUM Sharp 4.11"', "sans-serif"],
         inter: ["Inter", "sans-serif"],
         "pixel-square": ["var(--font-geist-pixel-square)", "sans-serif"],
         "pixel-grid": ["var(--font-geist-pixel-grid)", "sans-serif"],

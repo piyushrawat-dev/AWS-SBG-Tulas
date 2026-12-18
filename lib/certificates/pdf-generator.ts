@@ -1,0 +1,305 @@
+// ============================================================
+// Certificate PDF Generator (SVG-Driven + Selectable Text Overlay)
+// ============================================================
+//
+// Generates an ultra high-quality PDF certificate by:
+// 1. Building the pure vector SVG with dynamic participant,
+//    event, signer, and QR code data.
+// 2. Rendering the SVG at 300 DPI via sharp (serverless-compatible).
+// 3. Embedding into a US Letter Landscape PDF page via pdf-lib.
+// 4. Embedding selectable PDF text and a clickable URI annotation over the
+//    visible verification text drawn into the SVG.
+//
+// 100% SVG-driven visible background.
+//
+// ============================================================
+
+import fs from "fs/promises";
+import path from "path";
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import sharp from "sharp";
+import QRCode from "qrcode";
+import type {
+  CertificateGenerationInput,
+  CertificateGenerationResult,
+} from "@/types/certificate";
+import { generateCertificateId } from "./id-generator";
+import { getVerificationUrl } from "./qr-generator";
+import {
+  generateCertificateSvg,
+  SVG_CANVAS,
+  CERTIFICATE_META_MAX_WIDTH,
+  CERT_ID_SVG_POSITION,
+  CERT_ID_FONT_SIZE,
+  VERIFY_URL_SVG_POSITION,
+  VERIFY_URL_FONT_SIZE,
+  buildCertIdText,
+  buildVerifyUrlText,
+} from "./svg-generator";
+import { getAwardTitle } from "./award-title";
+import { formatSingleOrPassThrough } from "./event-date";
+
+// ── IBM Plex Mono Regular Font Cache & Fontkit Patch ──────────
+let cachedRegularFontBytes: Buffer | null = null;
+let fontkitPatched = false;
+
+/**
+ * Patches a known bug in @pdf-lib/fontkit where TTFGlyph._getCBox tries
+ * to read a 10-byte GlyfHeader on empty glyphs (e.g. space characters
+ * at the end of the glyf table where loca[id] === loca[id+1]), causing:
+ * "RangeError: Trying to access beyond buffer length".
+ */
+function ensureFontkitPatched(sampleBytes: Buffer) {
+  if (fontkitPatched) return;
+  try {
+    const sampleFont = (fontkit as any).create(sampleBytes);
+    const glyph0 = sampleFont.getGlyph(0);
+    const proto = Object.getPrototypeOf(glyph0);
+    if (proto && typeof proto._getCBox === "function") {
+      const origGetCBox = proto._getCBox;
+      const BBox = glyph0.cbox?.constructor;
+      proto._getCBox = function (internal: any) {
+        if (this._font?.loca && Array.isArray(this._font.loca.offsets)) {
+          const currOffset = this._font.loca.offsets[this.id];
+          const nextOffset = this._font.loca.offsets[this.id + 1];
+          if (
+            currOffset !== undefined &&
+            nextOffset !== undefined &&
+            currOffset === nextOffset
+          ) {
+            return Object.freeze(new (BBox || Object)(0, 0, 0, 0));
+          }
+        }
+        return origGetCBox.call(this, internal);
+      };
+    }
+  } catch (err) {
+    console.warn("[PDFGenerator] fontkit patch warning:", err);
+  }
+  fontkitPatched = true;
+}
+
+async function getIbmPlexMonoRegularBytes(): Promise<Buffer> {
+  if (cachedRegularFontBytes) return cachedRegularFontBytes;
+  const fontPath = path.join(
+    process.cwd(),
+    "public",
+    "fonts",
+    "IBM_Plex_Mono",
+    "IBMPlexMono-Regular.ttf"
+  );
+  cachedRegularFontBytes = await fs.readFile(fontPath);
+  ensureFontkitPatched(cachedRegularFontBytes);
+  return cachedRegularFontBytes;
+}
+
+// ── PDF page dimensions (US Letter Landscape) ─────────────────
+const PDF_W = 792; // points
+const PDF_H = 612; // points
+
+// ── Coordinate mapping: SVG (top-left origin) → PDF (bottom-left origin)
+const scaleX = PDF_W / SVG_CANVAS.width;  // 792/3300 ≈ 0.24
+const scaleY = PDF_H / SVG_CANVAS.height; // 612/2550 ≈ 0.24
+
+/** Maps SVG x → PDF x (same direction). */
+function svgToPdfX(svgX: number): number {
+  return svgX * scaleX;
+}
+
+/**
+ * Maps SVG y (top-left baseline) → PDF y (bottom-left baseline).
+ * SVG y=2330 → PDF y = 612 - 2330*0.24 = 612 - 559.2 = 52.8
+ */
+function svgToPdfY(svgY: number): number {
+  return PDF_H - svgY * scaleY;
+}
+
+/**
+ * Formats an ISO date string into a human-readable format.
+ * Example: "2026-09-28" → "28 September 2026"
+ */
+function formatDate(isoDate: string): string {
+  // The caller may pass a bare ISO date or an already-formatted range
+  // (e.g. "29-30 October 2026"); a range is returned unchanged.
+  return formatSingleOrPassThrough(isoDate);
+}
+
+/**
+ * Generates a complete PDF certificate from dynamic input using the SVG template.
+ * The verification URL is overlaid as real selectable PDF text (Option C).
+ *
+ * @param input - Certificate generation parameters
+ * @returns Generation result with certificateId and downloadable pdfBuffer
+ */
+export async function generateCertificatePdf(
+  input: CertificateGenerationInput & {
+    awardTitle?: string;
+    verificationUrl?: string;
+  }
+): Promise<CertificateGenerationResult> {
+  try {
+    // 1. Use pre-generated Certificate ID or generate a new one
+    const certificateId =
+      input.certificateId?.trim() || (await generateCertificateId());
+
+    // 2. Generate QR code pointing to public verification page
+    const verificationUrl =
+      input.verificationUrl || getVerificationUrl(certificateId);
+    const qrDataUri = await QRCode.toDataURL(verificationUrl, {
+      margin: 1,
+      width: 300,
+      errorCorrectionLevel: "M",
+    });
+
+    // 3. Format event date
+    const formattedDate = formatDate(input.eventDate);
+    const awardTitle = getAwardTitle(input.awardTitle);
+
+    // 4. Generate dynamic SVG certificate
+    //    The SVG draws the visible ID and URL, shared with PNG and preview output.
+    const svgString = await generateCertificateSvg({
+      participantName: input.participantName.trim(),
+      eventTitle: input.eventTitle.trim(),
+      eventDate: formattedDate,
+      awardTitle,
+      theme: input.theme,
+      kind: input.kind,
+      role: input.role,
+      wing: input.wing,
+      signerName: input.signerName?.trim(),
+      signerTitle: input.signerTitle?.trim(),
+      certificateId,
+      qrDataUri,
+      verificationUrl,
+    });
+
+    // 5. Render SVG to pristine 300-DPI PNG buffer via sharp
+    const renderedImageBuffer = await sharp(Buffer.from(svgString))
+      .png({ quality: 100, compressionLevel: 8 })
+      .toBuffer();
+
+    // 6. Create PDF page (US Letter Landscape: 792 × 612 pt)
+    const pdfDoc = await PDFDocument.create();
+    const page = pdfDoc.addPage([PDF_W, PDF_H]);
+
+    // 7. Embed rendered image as full-bleed background
+    const embeddedImage = await pdfDoc.embedPng(renderedImageBuffer);
+    page.drawImage(embeddedImage, {
+      x: 0,
+      y: 0,
+      width: PDF_W,
+      height: PDF_H,
+    });
+
+    // ── Option C: Real selectable PDF text overlay ─────────────────────────
+    //
+    // The SVG supplies the visible text shared by PDF, PNG, and preview output.
+    // These transparent duplicates preserve PDF selection and search.
+    //
+    // Uses IBM Plex Mono Regular to match the visible grey text.
+    let certFont;
+    try {
+      pdfDoc.registerFontkit(fontkit);
+      const fontBytes = await getIbmPlexMonoRegularBytes();
+      certFont = await pdfDoc.embedFont(fontBytes);
+    } catch (fontErr) {
+      console.warn("[PDFGenerator] Custom font embedding failed, falling back to Courier:", fontErr);
+      certFont = await pdfDoc.embedFont(StandardFonts.Courier);
+    }
+
+    const textColor = rgb(68 / 255, 68 / 255, 68 / 255); // #444444
+
+    // 1. Draw Certificate ID text (selectable)
+    const certIdText = buildCertIdText(certificateId);
+    const certIdBaseSize = CERT_ID_FONT_SIZE * scaleX;
+    const certIdFontSize = Math.min(
+      certIdBaseSize,
+      (CERTIFICATE_META_MAX_WIDTH * scaleX * certIdBaseSize) /
+        certFont.widthOfTextAtSize(certIdText, certIdBaseSize)
+    );
+    const certIdX = svgToPdfX(CERT_ID_SVG_POSITION.x);
+    const certIdY = svgToPdfY(CERT_ID_SVG_POSITION.y);
+
+    page.drawText(certIdText, {
+      x: certIdX,
+      y: certIdY,
+      size: certIdFontSize,
+      font: certFont,
+      color: textColor,
+      opacity: 0,
+    });
+
+    // 2. Draw Verify Certificate text (selectable)
+    const verifyUrlText = buildVerifyUrlText(certificateId, verificationUrl);
+    const labelText = "Verify Certificate: ";
+    const urlOnlyText = verificationUrl;
+    const verifyBaseSize = VERIFY_URL_FONT_SIZE * scaleX;
+    const verifyFontSize = Math.min(
+      verifyBaseSize,
+      (CERTIFICATE_META_MAX_WIDTH * scaleX * verifyBaseSize) /
+        certFont.widthOfTextAtSize(verifyUrlText, verifyBaseSize)
+    );
+    const verifyX = svgToPdfX(VERIFY_URL_SVG_POSITION.x);
+    const verifyY = svgToPdfY(VERIFY_URL_SVG_POSITION.y);
+
+    page.drawText(verifyUrlText, {
+      x: verifyX,
+      y: verifyY,
+      size: verifyFontSize,
+      font: certFont,
+      color: textColor,
+      opacity: 0,
+    });
+
+    // ── Clickable URI annotation over the URL portion (No underline) ────────
+    // Measure prefix width to position the annotation precisely over the URL
+    const labelWidth = certFont.widthOfTextAtSize(labelText, verifyFontSize);
+    const urlWidth = certFont.widthOfTextAtSize(urlOnlyText, verifyFontSize);
+
+    const annotX = verifyX + labelWidth;
+    const annotY = verifyY;
+    const annotW = urlWidth;
+    const annotH = verifyFontSize * 0.85;
+
+    // Register a URI link annotation (opens in browser on click, without underline)
+    const linkAnnotation = pdfDoc.context.obj({
+      Type: "Annot",
+      Subtype: "Link",
+      Rect: [annotX, annotY - 1, annotX + annotW, annotY + annotH],
+      Border: [0, 0, 0],
+      A: {
+        Type: "Action",
+        S: "URI",
+        URI: verificationUrl,
+      },
+    });
+    const annotRef = pdfDoc.context.register(linkAnnotation);
+    page.node.set(
+      pdfDoc.context.obj("Annots") as any,
+      pdfDoc.context.obj([annotRef]) as any
+    );
+
+    // 8. Serialize PDF
+    const pdfBytes = await pdfDoc.save();
+
+    console.log(
+      `[PDFGenerator] Certificate generated: ${certificateId} ` +
+        `(${(pdfBytes.length / 1024).toFixed(1)} KB) ` +
+        `for "${input.participantName}" — "${input.eventTitle}" ` +
+        `[Certificate ID & verify URL: real selectable PDF text]`
+    );
+
+    return {
+      success: true,
+      certificateId,
+      pdfBuffer: Buffer.from(pdfBytes),
+    };
+  } catch (error: any) {
+    console.error("[PDFGenerator] Certificate generation failed:", error);
+    return {
+      success: false,
+      error: error.message || "Unknown error during PDF generation",
+    };
+  }
+}

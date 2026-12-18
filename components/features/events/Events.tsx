@@ -1,461 +1,539 @@
 "use client";
 
 import * as React from "react";
-import { MapPin } from "@/components/ui/animate-ui/icons/map-pin";
-import { SquareArrowOutUpRight } from "@/components/ui/animate-ui/icons/square-arrow-out-up-right";
-import { Clock } from "@/components/ui/animate-ui/icons/clock";
-import { PixelHeading } from "@/components/ui/pixel-heading-character";
-import { Spotlight } from "@/components/ui/spotlight";
-import { SpotlightCard } from "@/components/ui/spotlight-card";
-import { AnimatedCountdown } from "@/components/ui/animated-countdown";
-import { RecruitmentCTA } from "@/components/recruitment/RecruitmentCTA";
+import Image from "next/image";
+import Link from "next/link";
 import {
-  Timeline,
-  TimelineContent,
-  TimelineDot,
-  TimelineHeading,
-  TimelineItem,
-  TimelineLine,
-} from "@/components/ui/timeline";
+  ArrowRight,
+  ArrowUpRight,
+  Award,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  Clock,
+  Layers,
+  MapPin,
+  User,
+  Zap,
+} from "lucide-react";
+import { AnimatedCountdown } from "@/components/ui/animated-countdown";
+import { SectionDivider } from "@/components/design/SectionDivider";
 import { SuggestEventSection } from "@/components/features/events/SuggestEventSection";
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { Reveal } from "@/components/design/Reveal";
+import { dayFromIso, mapEventRows, startOfDay, type EventStatus, type EventView } from "@/lib/design/events-view";
+import { isDriveUrl } from "@/lib/media/drive";
+import { isPreprocessedMediaUrl } from "@/lib/media/image-src";
+import type { ApiResponse, DbEvent } from "@/types/certificate";
+import { cn } from "@/lib/utils";
+import { pixelWave } from "@/lib/design/pixel-cloud";
 
-gsap.registerPlugin(useGSAP, ScrollTrigger);
+const MEETUP_URL = "https://www.meetup.com/tulas-university-dehradun/";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
 
-type EventStatus = "past" | "current" | "upcoming";
-
-type Event = {
-  title: string;
-  date: string;
-  isoDate: string; // used for countdown target
-  location: string;
-  tag: string;
+type Event = EventView & {
   tagColor: string;
-  dotColor: string;
-  description: string;
-  status: EventStatus;
 };
-
-/* ------------------------------------------------------------------ */
-/*  Data                                                               */
-/* ------------------------------------------------------------------ */
-
-const EVENTS: Event[] = [
-  {
-    title: "Getting Started with AWS",
-    date: "Revealing Soon",
-    isoDate: "",
-    location: "Tulas University, Dehradun",
-    tag: "Workshop",
-    tagColor: "bg-primary/15 text-primary-light",
-    dotColor: "text-primary-light",
-    description:
-      "Your first step into the cloud — learn what AWS is, explore core services like S3, EC2, and IAM, and set up your free-tier account.",
-    status: "current",
-  },
-  {
-    title: "AWS Cloud Practitioner Bootcamp",
-    date: "Revealing Soon",
-    isoDate: "",
-    location: "CS Lab 204, Tulas University",
-    tag: "Workshop",
-    tagColor: "bg-primary/15 text-primary-light",
-    dotColor: "text-primary-light",
-    description:
-      "Three-day intensive covering core AWS services, IAM, S3, EC2, and Lambda. Walk out exam-ready.",
-    status: "upcoming",
-  },
-  {
-    title: "Build Day: Serverless Chat App",
-    date: "Revealing Soon",
-    isoDate: "",
-    location: "Virtual (Discord)",
-    tag: "Hackathon",
-    tagColor: "bg-accent/15 text-accent",
-    dotColor: "text-accent",
-    description:
-      "Build and deploy a real-time serverless chat application using API Gateway, Lambda, and DynamoDB in a single day.",
-    status: "upcoming",
-  },
-  {
-    title: "Cloud Resume Challenge Sprint",
-    date: "Revealing Soon",
-    isoDate: "",
-    location: "Co-working Space, Campus",
-    tag: "Challenge",
-    tagColor: "bg-success/15 text-success",
-    dotColor: "text-success",
-    description:
-      "Complete the Cloud Resume Challenge over a weekend — host your portfolio on AWS with CI/CD and IaC.",
-    status: "upcoming",
-  },
-  {
-    title: "AWS re:Invent Watch Party",
-    date: "Revealing Soon",
-    isoDate: "",
-    location: "Auditorium, Tulas University",
-    tag: "Community",
-    tagColor: "bg-info/15 text-info",
-    dotColor: "text-info",
-    description:
-      "Stream the AWS re:Invent keynote together, discuss new launches, and plan projects around freshly announced services.",
-    status: "upcoming",
-  },
-];
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
-
-function getNextEvent(): Event | undefined {
-  return EVENTS.find((e) => e.status === "current" || e.status === "upcoming");
+function getNextEvent(events: Event[]): Event | undefined {
+  return events.find((e) => e.status === "current" || e.status === "upcoming");
 }
 
 function hasConcreteDate(event: Event): boolean {
-  return event.isoDate !== "";
+  return Boolean(event.isoDate && event.isoDate.trim() !== "");
 }
 
-function getTimelineDotStatus(status: EventStatus) {
-  if (status === "past") return "done" as const;
-  if (status === "current") return "current" as const;
-  return "default" as const;
-}
+/** Light pastel chip colours per category (custom categories fall back to lilac). */
+const TAG_COLORS: Record<string, string> = {
+  Workshop: "bg-sbg-lilac-100 text-sbg-accent-strong",
+  Hackathon: "bg-[var(--tag-peach-bg)] text-[color:var(--tag-peach-fg)]",
+  Quiz: "bg-[var(--tag-sky-bg)] text-[color:var(--tag-sky-fg)]",
+  Event: "bg-[var(--tag-mint-bg)] text-[color:var(--tag-mint-fg)]",
+};
+const DEFAULT_TAG_COLOR = "bg-sbg-lilac-100 text-sbg-accent-strong";
 
 /* ------------------------------------------------------------------ */
-/*  Sub-Components                                                     */
+/*  Sub-components                                                     */
 /* ------------------------------------------------------------------ */
 
 function StatusIndicator({ status }: { status: EventStatus }) {
   if (status === "past") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-muted ring-1 ring-inset ring-white/10">
-        <span className="h-1.5 w-1.5 rounded-full bg-muted" />
-        Completed
+      <span className="t-eyebrow inline-flex items-center gap-1.5 rounded-full bg-[var(--chip-bg)] px-2.5 py-1 !text-[10px] ring-1 ring-inset ring-[var(--line)]">
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+        Concluded
       </span>
     );
   }
   if (status === "current") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary-light ring-1 ring-inset ring-primary/20">
-        <span className="h-1.5 w-1.5 rounded-full bg-primary-light animate-pulse" />
+      <span className="t-eyebrow inline-flex items-center gap-1.5 rounded-full bg-sbg-lilac-600 px-2.5 py-1 !text-[10px] !text-white">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
         Up Next
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-text-secondary ring-1 ring-inset ring-white/10">
-      <span className="h-1.5 w-1.5 rounded-full bg-text-secondary/60" />
+    <span className="t-eyebrow inline-flex items-center gap-1.5 rounded-full bg-[var(--chip-bg)] px-2.5 py-1 !text-[10px] !text-sbg-accent-strong ring-1 ring-inset ring-sbg-lilac-300">
+      <span className="h-1.5 w-1.5 rounded-full bg-sbg-lilac-600" />
       Upcoming
+    </span>
+  );
+}
+
+function PixelCorner({ className = "" }: { className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn("pointer-events-none grid grid-cols-3 gap-1", className)}>
+      {Array.from({ length: 9 }, (_, k) => (
+        <span
+          key={k}
+          data-hot={[0, 4, 8].includes(k) || undefined}
+          className="px-tile h-2 w-2 rounded-[2px]"
+          style={{ background: [0, 4, 8].includes(k) ? "#FF9900" : "var(--pixel-dim)", ...pixelWave(k, 3) }}
+        />
+      ))}
     </span>
   );
 }
 
 function EventCard({ event }: { event: Event }) {
   const isPast = event.status === "past";
+  const isCurrent = event.status === "current";
 
   return (
-    <SpotlightCard
-      className={`border-border ${isPast ? "opacity-60 hover:opacity-80" : ""}`}
-      spotlightColor={
-        isPast
-          ? "rgba(113, 113, 122, 0.02)"
-          : "rgba(167, 139, 250, 0.035)"
-      }
-      borderColor={
-        isPast
-          ? "rgba(113, 113, 122, 0.05)"
-          : "rgba(192, 132, 252, 0.1)"
-      }
+    <article
+      className={cn(
+        "surface lift group relative flex h-full flex-col overflow-hidden rounded-[28px]",
+        isCurrent && "ring-2 ring-sbg-lilac-300"
+      )}
     >
-      <div className="p-5 sm:p-6">
-        {/* Top row: status + tag */}
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <StatusIndicator status={event.status} />
-          <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-wide ${event.tagColor}`}
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-sbg-lilac-100">
+        {event.coverUrl ? (
+          <Image
+            src={event.coverUrl}
+            alt={`Cover photo for ${event.title}`}
+            fill
+            unoptimized={isPreprocessedMediaUrl(event.coverUrl)}
+            referrerPolicy={isDriveUrl(event.coverUrl) ? "no-referrer" : undefined}
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            className={cn(
+              "object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]",
+              isPast && "saturate-[.85]"
+            )}
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="grid h-full w-full place-items-center"
+            style={{ backgroundImage: "var(--cover-grad)" }}
           >
-            {event.tag}
-          </span>
-        </div>
-
-        {/* Title */}
-        <h3
-          className={`font-display text-[18px] sm:text-[20px] font-semibold leading-snug transition-colors duration-200 ${
-            isPast
-              ? "text-text-secondary line-through decoration-muted/40"
-              : "text-text-primary group-hover:text-primary-light"
-          }`}
-        >
-          {event.title}
-        </h3>
-
-        {/* Description */}
-        <p className="mt-2.5 text-[14px] sm:text-[15px] leading-relaxed text-text-secondary max-w-2xl">
-          {event.description}
-        </p>
-
-        {/* Meta row: date + location */}
-        <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6">
-          <div className="flex items-center gap-2 text-[13px] text-muted">
-            <Clock size={14} className="shrink-0 text-text-secondary" animateOnHover />
-            <span>{event.date}</span>
-          </div>
-          <div className="flex items-center gap-2 text-[13px] text-muted">
-            <MapPin size={14} className="shrink-0 text-text-secondary" animateOnHover />
-            <span>{event.location}</span>
-          </div>
-        </div>
-
-        {/* CTA — Only shown for 'Up Next' (current) event */}
-        {event.status === "current" && (
-          <div className="mt-5 flex items-center justify-between">
-            <RecruitmentCTA
-              variant="secondary"
-              openText="Register for Event"
-              closedText="Join Community"
-              className="px-4 py-2 text-xs"
-            />
-            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-white/[0.02] text-text-secondary transition-all duration-300 hover:bg-primary hover:border-primary hover:text-white hover:rotate-45 cursor-pointer">
-              <SquareArrowOutUpRight size={16} animateOnHover />
-            </div>
+            <Image src="/logos/SBG_logo.png" alt="" width={56} height={56} className="h-14 w-14 opacity-60" />
           </div>
         )}
       </div>
-    </SpotlightCard>
+
+      <div className="flex flex-1 flex-col p-5 sm:p-6">
+        {/* status, category, registration state */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <StatusIndicator status={event.status} />
+          <span className={cn("t-eyebrow rounded-full px-2.5 py-1 !text-[10px]", event.tagColor)}>{event.tag}</span>
+          {!isPast && (
+            <span className="t-eyebrow inline-flex items-center gap-1.5 rounded-full bg-[var(--tag-mint-bg)] px-2.5 py-1 !text-[10px] !text-[color:var(--tag-mint-fg)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ok-dot)]" />
+              Registrations Open
+            </span>
+          )}
+        </div>
+
+        <h3 className="t-display text-[24px] text-sbg-ink sm:text-[28px]">{event.title}</h3>
+
+        <p className={cn("mt-3 line-clamp-3 text-[15px] leading-relaxed", event.description ? "text-sbg-ink-2" : "italic text-sbg-ink-3")}>
+          {event.description || "Official community session & workshop."}
+        </p>
+
+        <dl className="mt-auto grid gap-3 border-t border-[var(--line)] pt-5 sm:grid-cols-2">
+          <MetaItem icon={Calendar} label="Date" value={event.date} />
+          <MetaItem icon={Clock} label="Time" value={event.timing || "Schedule TBA"} />
+          <MetaItem icon={MapPin} label="Venue" value="Tulas University, Dehradun" />
+          {event.speakerName ? (
+            <MetaItem icon={User} label="Keynote" value={event.speakerName} />
+          ) : (
+            <MetaItem icon={User} label="Host" value="AWS Student Builder Group" />
+          )}
+        </dl>
+
+        {/* action strip */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+          {!isPast ? (
+            <>
+              <a href={MEETUP_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary !min-h-[44px]">
+                Register Now <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </a>
+              <span className="t-eyebrow hidden !text-[10px] sm:inline">RSVP on Meetup</span>
+            </>
+          ) : (
+            <>
+              <span className="t-eyebrow flex items-center gap-1.5 !text-[10px]">
+                <CheckCircle2 className="h-3.5 w-3.5 text-[color:var(--ok-dot)]" aria-hidden="true" />
+                Session Concluded
+              </span>
+              <Link href="/gallery" className="btn btn-ghost !min-h-[44px]">
+                <Camera className="h-4 w-4" aria-hidden="true" />
+                View the Moments <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function MetaItem({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-sbg-lilac-100 text-sbg-accent-strong">
+        <Icon className="h-4 w-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <dt className="t-eyebrow !text-[10px]">{label}</dt>
+        <dd className="mt-0.5 text-[14px] font-semibold text-sbg-ink">{value}</dd>
+      </div>
+    </div>
+  );
+}
+
+/** Animated placeholder shown while data loads */
+function EventCardSkeleton() {
+  return (
+    <div className="surface h-[460px] animate-pulse rounded-[28px]" aria-hidden="true" />
   );
 }
 
 /* ------------------------------------------------------------------ */
-/*  Main Component                                                     */
+/*  Main component                                                     */
 /* ------------------------------------------------------------------ */
 
-export function Events() {
-  const containerRef = React.useRef<HTMLElement>(null);
-  const nextEvent = getNextEvent();
+export function Events({ initialEvents, todayIso }: { initialEvents?: DbEvent[] | null; todayIso?: string } = {}) {
+  // ── Live data ────────────────────────────────────────────
+  // With server data the first render already holds the events (same HTML as the server).
+  // Without it (database outage) the page loads them from /api/events after mount.
+  const hasInitial = Array.isArray(initialEvents);
+  const [rows, setRows] = React.useState<DbEvent[]>(hasInitial ? initialEvents : []);
+  const [today, setToday] = React.useState<Date>(() => dayFromIso(todayIso) ?? startOfDay(new Date()));
+  const [loading, setLoading] = React.useState<boolean>(!hasInitial);
+  const [fetchError, setFetchError] = React.useState<string | null>(null);
 
-  const upcomingEvents = EVENTS.filter((e) => e.status !== "past");
+  // The server's day can differ from the visitor's: re-label with the browser's day after mount.
+  React.useEffect(() => {
+    const browserToday = startOfDay(new Date());
+    setToday((prev) => (prev.getTime() === browserToday.getTime() ? prev : browserToday));
+  }, []);
 
-  useGSAP(
-    () => {
-      // Header reveal
-      gsap.from(".events-header-el", {
-        opacity: 0,
-        y: 20,
-        stagger: 0.1,
-        duration: 0.6,
-        ease: "power2.out",
-        scrollTrigger: {
-          trigger: ".events-header-container",
-          start: "top 85%",
-          toggleActions: "play none none reverse",
-        },
-      });
+  React.useEffect(() => {
+    if (hasInitial) return;
+    let cancelled = false;
 
-      // Countdown section reveal
-      gsap.from(".countdown-section", {
-        opacity: 0,
-        y: 30,
-        duration: 0.8,
-        ease: "power3.out",
-        scrollTrigger: {
-          trigger: ".countdown-section",
-          start: "top 90%",
-          toggleActions: "play none none reverse",
-        },
-      });
+    async function loadEvents() {
+      setLoading(true);
+      setFetchError(null);
 
-      // Timeline items staggered reveal
-      gsap.set(".timeline-event-item", { opacity: 0, x: -20 });
+      try {
+        const res = await fetch("/api/events", { cache: "no-store" });
+        const json: ApiResponse<DbEvent[]> = await res.json();
 
-      ScrollTrigger.batch(".timeline-event-item", {
-        onEnter: (elements) => {
-          gsap.to(elements, {
-            opacity: 1,
-            x: 0,
-            duration: 0.7,
-            stagger: 0.15,
-            ease: "power3.out",
-            overwrite: true,
-          });
-        },
-        onLeaveBack: (elements) => {
-          gsap.to(elements, {
-            opacity: 0,
-            x: -20,
-            duration: 0.4,
-            overwrite: true,
-          });
-        },
-        start: "top 88%",
-      });
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || `Server returned error (${res.status})`);
+        }
 
+        if (!cancelled) setRows(json.data ?? []);
+      } catch (err: unknown) {
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : String(err);
+          setFetchError(message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
 
+    loadEvents();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-      // Refresh ScrollTrigger
-      const refreshTimer = setTimeout(() => {
-        ScrollTrigger.refresh();
-      }, 200);
-
-      return () => clearTimeout(refreshTimer);
-    },
-    { scope: containerRef }
+  // Map database rows → UI Event shape (first non-past row is labelled "current")
+  const events = React.useMemo<Event[]>(
+    () =>
+      mapEventRows(rows, today).map((view) => ({
+        ...view,
+        tagColor: TAG_COLORS[view.tag] ?? DEFAULT_TAG_COLOR,
+      })),
+    [rows, today]
   );
+  const nextEvent = getNextEvent(events);
+  const upcomingEvents = events.filter((e) => e.status !== "past");
+  // Sort concluded events with most recent first
+  const pastEvents = [...events.filter((e) => e.status === "past")].reverse();
+  const ready = !loading && !fetchError;
 
   return (
-    <section
-      ref={containerRef}
-      id="events"
-      className="bg-grid bg-noise relative overflow-hidden bg-bg min-h-screen"
-    >
-      <Spotlight className="-top-40 left-0 md:-top-20 md:left-32 max-h-[800px]" fill="#A78BFA" />
+    <div id="events">
+      {/* ── Hero ─────────────────────────────────────────────── */}
+      <section data-tone="dawn" aria-label="Events overview" className="relative pb-16 pt-32 sm:pb-24 sm:pt-40">
+        <div className="mx-auto max-w-[1240px] px-[var(--gutter)]">
+          <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+            <Reveal className="space-y-6 lg:col-span-7">
+              <p className="t-eyebrow flex items-center gap-3">
+                <span className="t-pixel text-sbg-accent">01</span>
+                <span className="h-px w-10 bg-sbg-lilac-300" />
+                Official community calendar
+              </p>
+              <h1 className="t-display text-[clamp(38px,5.3vw,80px)] text-sbg-ink">
+                What&apos;s on the <span className="t-serif text-sbg-accent">schedule.</span>
+              </h1>
+              <p className="t-lead max-w-xl">
+                Hands-on cloud workshops, live architectural teardowns, hackathons, and certification study sprints hosted by
+                the AWS Student Builder Group at Tulas University.
+              </p>
+              <ul className="flex flex-wrap items-center gap-2.5 pt-1">
+                {[
+                  { icon: Zap, label: "Hands-on Cloud Labs" },
+                  { icon: Award, label: "Verified Credentials" },
+                  { icon: Layers, label: "Free Student Access" },
+                ].map(({ icon: Icon, label }) => (
+                  <li
+                    key={label}
+                    className="flex items-center gap-2 rounded-full bg-[var(--chip-bg)] px-3.5 py-2 text-[13px] text-sbg-ink-2 ring-1 ring-[var(--line)]"
+                  >
+                    <Icon className="h-3.5 w-3.5 text-sbg-accent" aria-hidden="true" />
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </Reveal>
 
-      {/* Headline ambient glow — centered behind hero heading */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/3 -top-16 h-[420px] w-[500px] -translate-x-1/2 rounded-full bg-primary/8 blur-[140px]"
-      />
-      {/* Secondary glow — right side, illuminating mid-timeline */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute right-0 top-[40%] h-[400px] w-[400px] translate-x-1/4 rounded-full bg-secondary/6 blur-[150px]"
-      />
-      {/* Bottom accent glow — subtle wash behind past events */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 bottom-0 h-[300px] w-[500px] -translate-x-1/2 rounded-full bg-accent/5 blur-[180px]"
-      />
+            <Reveal index={1} className="lg:col-span-5">
+              {nextEvent && hasConcreteDate(nextEvent) ? (
+                <div className="surface relative overflow-hidden rounded-[36px] p-6 sm:p-7">
+                  <PixelCorner className="absolute right-5 top-5 opacity-80" />
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center gap-2 pr-16">
+                      <span className="t-eyebrow flex items-center gap-2 !text-sbg-accent-strong">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--ok-dot)]" />
+                        Next upcoming event
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={cn("t-eyebrow rounded-full px-2.5 py-1 !text-[10px]", nextEvent.tagColor)}>
+                        {nextEvent.tag}
+                      </span>
+                      <span className="t-eyebrow rounded-full bg-[var(--tag-mint-bg)] px-2.5 py-1 !text-[10px] !text-[color:var(--tag-mint-fg)]">
+                        Registrations Open
+                      </span>
+                    </div>
 
-      <div className="relative mx-auto max-w-content px-4 sm:px-6 pt-28 pb-16 md:pt-32 md:pb-24 lg:pt-32 lg:pb-32">
-        {/* ============================================================ */}
-        {/*  Hero Header                                                  */}
-        {/* ============================================================ */}
-        <div className="events-header-container">
-          <p className="events-header-el text-[11px] uppercase tracking-[0.16em] text-muted">
-            Upcoming Events
-          </p>
-          <h2 className="events-header-el mt-4 font-display text-[32px] sm:text-[36px] md:text-[44px] font-semibold leading-[1.1] tracking-tight text-text-primary">
-            What&apos;s on the{" "}
-            <PixelHeading mode="uniform" className="text-gradient">
-              schedule.
-            </PixelHeading>
-          </h2>
-          <p className="events-header-el mt-4 sm:mt-5 max-w-lg text-[15px] sm:text-[16px] leading-relaxed text-text-secondary">
-            Workshops, hackathons, study jams, and build days — there&apos;s
-            always something happening in the community.
-          </p>
-        </div>
+                    <div>
+                      <h2 className="t-display line-clamp-2 text-[clamp(26px,2.6vw,36px)] text-sbg-ink">{nextEvent.title}</h2>
+                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-sbg-ink-2">
+                        <span className="flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-sbg-accent" aria-hidden="true" />
+                          {nextEvent.date}
+                        </span>
+                        {nextEvent.timing && (
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="h-3.5 w-3.5 text-sbg-accent" aria-hidden="true" />
+                            {nextEvent.timing}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-        {/* ============================================================ */}
-        {/*  Countdown to Next Event                                      */}
-        {/* ============================================================ */}
-        {nextEvent && (
-          <div className="countdown-section mt-12 sm:mt-16">
-            <div className="flex flex-col items-center sm:items-start">
-              {hasConcreteDate(nextEvent) ? (
-                <>
-                  <p className="text-[12px] uppercase tracking-[0.14em] text-muted mb-4 flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 rounded-full bg-primary-light animate-pulse" />
-                    Next event starts in
-                  </p>
-                  <AnimatedCountdown
-                    targetDate={nextEvent.isoDate}
-                    variant="modern"
-                    size="md"
-                    completionMessage="🎉 The event is live!"
-                    containerClassName="bg-bg-card/60 border-border/60 backdrop-blur-md"
-                    unitClassName="bg-white/[0.03] border-white/10 hover:border-primary/30 hover:bg-white/[0.06]"
-                    numberClassName="text-text-primary"
-                    labelClassName="text-muted"
-                    accentClassName="via-primary-light/40"
-                  />
-                  <p className="mt-3 text-[13px] text-text-secondary">
-                    <span className="text-primary-light font-medium">{nextEvent.title}</span>
-                    {" "}— {nextEvent.date}
-                  </p>
-                </>
+                    <div>
+                      <p className="t-eyebrow mb-2.5 !text-[10px]">Event starts in</p>
+                      <AnimatedCountdown
+                        targetDate={nextEvent.isoDate}
+                        variant="modern"
+                        size="md"
+                        completionMessage="The event is live now!"
+                        containerClassName="w-full border-[var(--line)] bg-[var(--btn-ghost-bg)] p-2 shadow-none backdrop-blur-none"
+                        unitClassName="min-w-0 flex-1 border-[var(--surface-line)] bg-sbg-lilac-100/70 px-1 py-2.5 hover:border-sbg-lilac-300 hover:bg-sbg-lilac-100 sm:px-2 sm:py-3"
+                        numberClassName="text-2xl font-bold tracking-tight text-sbg-ink sm:text-3xl lg:text-4xl"
+                        labelClassName="text-[8.5px] font-semibold uppercase tracking-wider text-sbg-ink-3 sm:text-[9.5px]"
+                        accentClassName="via-sbg-lilac-300"
+                      />
+                    </div>
+
+                    <a
+                      href={MEETUP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-primary w-full justify-center !min-h-[48px]"
+                    >
+                      Register Now on Meetup <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
               ) : (
-                <div className="inline-flex flex-col items-start gap-3 rounded-2xl border border-border/60 bg-bg-card/60 backdrop-blur-md px-6 py-5">
-                  <p className="text-[12px] uppercase tracking-[0.14em] text-muted flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 rounded-full bg-primary-light animate-pulse" />
-                    Coming up first
-                  </p>
-                  <p className="font-display text-[20px] sm:text-[24px] font-semibold text-text-primary">
-                    {nextEvent.title}
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-[12px] font-medium text-primary-light ring-1 ring-inset ring-primary/20">
-                      <Clock size={12} className="shrink-0" animateOnHover />
-                      Dates revealing soon
-                    </span>
+                <div className="surface relative overflow-hidden rounded-[36px] p-6 sm:p-8">
+                  <PixelCorner className="absolute right-5 top-5 opacity-80" />
+                  <div className="space-y-4">
+                    <p className="t-eyebrow !text-sbg-accent-strong">Stay connected</p>
+                    <h2 className="t-display text-[clamp(26px,2.6vw,36px)] text-sbg-ink">
+                      Stay connected <span className="t-serif text-sbg-accent">with us.</span>
+                    </h2>
+                    <p className="text-[15px] leading-relaxed text-sbg-ink-2">
+                      Join our active community on Meetup to get notified first as soon as our next hands-on cloud workshop
+                      drops.
+                    </p>
+                    <a href={MEETUP_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary !min-h-[48px]">
+                      Visit Meetup Chapter <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </a>
                   </div>
                 </div>
               )}
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Loading / error / empty ──────────────────────────── */}
+      {loading && (
+        <>
+        <SectionDivider />
+        <section data-tone="clear" aria-busy="true" aria-label="Loading events" className="relative py-16">
+          <div className="mx-auto grid max-w-[1240px] gap-6 px-[var(--gutter)] md:grid-cols-2">
+            {[0, 1, 2].map((i) => (
+              <EventCardSkeleton key={i} />
+            ))}
+          </div>
+        </section>
+        </>
+      )}
+
+      {!loading && fetchError && (
+        <>
+        <SectionDivider />
+        <section data-tone="clear" className="relative py-16">
+          <div className="mx-auto flex max-w-[1240px] flex-col items-center gap-3 px-[var(--gutter)] text-center">
+            <p className="text-[16px] font-medium text-sbg-ink">Could not load events right now.</p>
+            <p className="max-w-md rounded-2xl bg-[var(--chip-bg)] p-3 font-mono text-[13px] text-sbg-ink-3 ring-1 ring-[var(--line)]">
+              {fetchError}
+            </p>
+          </div>
+        </section>
+        </>
+      )}
+
+      {ready && events.length === 0 && (
+        <>
+        <SectionDivider />
+        <section data-tone="clear" className="relative py-16">
+          <div className="mx-auto max-w-[1240px] px-[var(--gutter)]">
+            <div className="surface mx-auto max-w-md rounded-[28px] px-8 py-8">
+              <p className="t-eyebrow flex items-center gap-2">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sbg-lilac-600" />
+                Coming Soon
+              </p>
+              <h3 className="t-display mt-3 text-[28px] text-sbg-ink">Events being planned</h3>
+              <p className="mt-2 text-[15px] text-sbg-ink-2">
+                Our next workshop schedule is in the works. Announcements drop here first!
+              </p>
             </div>
           </div>
-        )}
+        </section>
+        </>
+      )}
 
-        {/* ============================================================ */}
-        {/*  Upcoming Events — Timeline                                   */}
-        {/* ============================================================ */}
-        <div className="mt-16 sm:mt-20">
-          <Timeline positions="left" className="gap-0">
-            {upcomingEvents.map((event, idx) => (
-              <TimelineItem
-                key={`upcoming-${idx}`}
-                status={event.status === "past" ? "done" : "default"}
-                className="timeline-event-item"
-              >
-                <TimelineHeading
-                  className={`text-[13px] font-medium ${
-                    event.status === "current"
-                      ? "text-primary-light"
-                      : "text-text-secondary"
-                  }`}
-                >
-                  {event.date}
-                </TimelineHeading>
+      {/* ── Upcoming sessions ────────────────────────────────── */}
+      {ready && upcomingEvents.length > 0 && (
+        <>
+        <SectionDivider />
+        <section data-tone="clear" aria-label="Upcoming sessions" className="relative py-16 sm:py-24">
+          <div className="mx-auto max-w-[1240px] px-[var(--gutter)]">
+            <Reveal className="mb-10 flex flex-col gap-4 sm:mb-14 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="t-eyebrow mb-4 flex items-center gap-3">
+                  <span className="t-pixel text-sbg-accent">02</span>
+                  <span className="h-px w-10 bg-sbg-lilac-300" />
+                  Upcoming sessions
+                </p>
+                <h2 className="t-display text-[clamp(34px,5.4vw,76px)] text-sbg-ink">
+                  Save your <span className="t-serif text-sbg-accent">seat.</span>
+                </h2>
+              </div>
+              <span className="t-eyebrow w-fit rounded-full bg-[var(--chip-bg)] px-3.5 py-2 ring-1 ring-[var(--line)]">
+                {upcomingEvents.length} {upcomingEvents.length === 1 ? "Session Scheduled" : "Sessions Scheduled"}
+              </span>
+            </Reveal>
 
-                <TimelineDot
-                  status={getTimelineDotStatus(event.status)}
-                  className={`${event.dotColor} ${
-                    event.status === "current"
-                      ? "ring-2 ring-primary/30 ring-offset-2 ring-offset-bg scale-125"
-                      : ""
-                  }`}
-                />
+            <ul className="grid gap-6 md:grid-cols-2">
+              {upcomingEvents.map((event, idx) => (
+                <Reveal as="li" key={event.id || `upcoming-${idx}`} index={idx % 3}>
+                  <EventCard event={event} />
+                </Reveal>
+              ))}
+            </ul>
+          </div>
+        </section>
+        </>
+      )}
 
-                {idx < upcomingEvents.length - 1 && (
-                  <TimelineLine
-                    done={event.status === "past"}
-                    className={
-                      event.status === "current"
-                        ? "bg-gradient-to-b from-primary to-muted"
-                        : ""
-                    }
-                  />
-                )}
+      {/* ── Concluded sessions ───────────────────────────────── */}
+      {ready && pastEvents.length > 0 && (
+        <>
+        <SectionDivider />
+        <section data-tone="bloom" aria-label="Concluded sessions" className="relative py-16 sm:py-24">
+          <div className="mx-auto max-w-[1240px] px-[var(--gutter)]">
+            <Reveal className="mb-10 flex flex-col gap-4 sm:mb-14 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="t-eyebrow mb-4 flex items-center gap-3">
+                  <span className="t-pixel text-sbg-accent">{upcomingEvents.length > 0 ? "03" : "02"}</span>
+                  <span className="h-px w-10 bg-sbg-lilac-300" />
+                  Completed archive
+                </p>
+                <h2 className="t-display text-[clamp(34px,5.4vw,76px)] text-sbg-ink">
+                  Concluded <span className="t-serif text-sbg-accent">sessions.</span>
+                </h2>
+                <p className="t-lead mt-5 max-w-xl">
+                  Browse previous workshops, webinars, and hackathons completed by the AWS Student Builder Group.
+                </p>
+              </div>
+              <span className="t-eyebrow w-fit rounded-full bg-[var(--chip-bg)] px-3.5 py-2 ring-1 ring-[var(--line)]">
+                {pastEvents.length} {pastEvents.length === 1 ? "Session Concluded" : "Sessions Concluded"}
+              </span>
+            </Reveal>
 
-                <TimelineContent className="pb-10 pt-1 w-full max-w-2xl">
-                  <div className="group">
-                    <EventCard event={event} />
-                  </div>
-                </TimelineContent>
-              </TimelineItem>
-            ))}
-          </Timeline>
-        </div>
+            <ul className="grid gap-6 md:grid-cols-2">
+              {pastEvents.map((event, idx) => (
+                <Reveal as="li" key={event.id} index={idx % 3}>
+                  <EventCard event={event} />
+                </Reveal>
+              ))}
+            </ul>
+          </div>
+        </section>
+        </>
+      )}
 
-        {/* ============================================================ */}
-        {/*  Suggest Event Section (Submits to Supabase)                  */}
-        {/* ============================================================ */}
-        <SuggestEventSection />
-      </div>
-    </section>
+      <SectionDivider />
+      {/* ── Suggest an event ─────────────────────────────────── */}
+      <SuggestEventSection number={String(2 + (upcomingEvents.length > 0 ? 1 : 0) + (pastEvents.length > 0 ? 1 : 0)).padStart(2, "0")} />
+    </div>
   );
 }
