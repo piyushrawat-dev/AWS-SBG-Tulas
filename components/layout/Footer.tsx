@@ -3,6 +3,8 @@
 import { useState, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
+import { isStandalonePage } from "@/lib/layout/standalone-pages";
 import { Linkedin, Instagram, Mail } from "lucide-react";
 import { ArrowRight } from "@/components/ui/animate-ui/icons/arrow-right";
 import { Sparkles } from "@/components/ui/animate-ui/icons/sparkles";
@@ -26,7 +28,6 @@ const FOOTER_LINKS = [
     heading: "Resources",
     links: [
       { label: "Learning Hub", href: "/learning-hub" },
-      { label: "AWS Builder Center", href: "https://builder.aws.com/learn/topics" },
       { label: "AWS Console", href: "https://console.aws.amazon.com/" },
       { label: "AWS Skill Builder", href: "https://skillbuilder.aws" },
       { label: "AWS Educate", href: "https://aws.amazon.com/education/awseducate/" },
@@ -36,8 +37,8 @@ const FOOTER_LINKS = [
     heading: "Connect",
     links: [
       { label: "Meetup", href: "https://www.meetup.com/tulas-university-dehradun/", hoverClass: "group-hover:text-[#F64060]", arrowColor: "group-hover:text-[#F64060]" },
-      { label: "WhatsApp Channel", href: "https://whatsapp.com/channel/0029VbDJ4jD6WaKnCQZRWF2Z", hoverClass: "group-hover:text-[#25D366]", arrowColor: "group-hover:text-[#25D366]" },
-      { label: "LinkedIn", href: "#", hoverClass: "group-hover:text-[#0A66C2]", arrowColor: "group-hover:text-[#0A66C2]" },
+      { label: "WhatsApp Community", href: "https://chat.whatsapp.com/Dy6s9Lo9rFpLNbrMkgUgQ6?s=cl&p=a&mlu=4&ilr=4", hoverClass: "group-hover:text-[#25D366]", arrowColor: "group-hover:text-[#25D366]" },
+      { label: "LinkedIn", href: "https://www.linkedin.com/company/aws-tulas/", hoverClass: "group-hover:text-[#0A66C2]", arrowColor: "group-hover:text-[#0A66C2]" },
       { label: "Instagram", href: "https://www.instagram.com/aws.sbgtulas", hoverClass: "group-hover:text-[#E4405F]", arrowColor: "group-hover:text-[#E4405F]" },
       { label: "Email Us", href: "mailto:awssbg@tulas.edu.in", hoverClass: "group-hover:text-[#FF9900]", arrowColor: "group-hover:text-[#FF9900]" },
     ],
@@ -81,13 +82,13 @@ const SOCIALS = [
   },
   {
     icon: WhatsAppIcon,
-    href: "https://whatsapp.com/channel/0029VbDJ4jD6WaKnCQZRWF2Z",
-    label: "WhatsApp",
+    href: "https://chat.whatsapp.com/Dy6s9Lo9rFpLNbrMkgUgQ6?s=cl&p=a&mlu=4&ilr=4",
+    label: "WhatsApp Community",
     hoverClass: "hover:text-[#25D366] hover:bg-[#25D366]/15 hover:border-[#25D366]/40 hover:shadow-[0_0_15px_rgba(37,211,102,0.35)]",
   },
   {
     icon: Linkedin,
-    href: "#",
+    href: "https://www.linkedin.com/company/aws-tulas/",
     label: "LinkedIn",
     hoverClass: "hover:text-[#0A66C2] hover:bg-[#0A66C2]/15 hover:border-[#0A66C2]/40 hover:shadow-[0_0_15px_rgba(10,102,194,0.35)]",
   },
@@ -106,9 +107,11 @@ const SOCIALS = [
 ];
 
 export function Footer() {
+  const pathname = usePathname();
   const footerRef = useRef<HTMLElement>(null);
 
   useGSAP(() => {
+    if (pathname?.startsWith("/admin")) return;
     if (!footerRef.current) return;
     if (typeof window !== "undefined" && window.innerWidth < 768) return;
 
@@ -154,6 +157,10 @@ export function Footer() {
     return () => clearTimeout(refreshTimer);
   }, { scope: footerRef });
 
+  if (pathname?.startsWith("/admin") || isStandalonePage(pathname)) {
+    return null;
+  }
+
   return (
     <footer ref={footerRef} className="relative z-10 border-t border-white/[0.05] bg-bg overflow-hidden">
       {/* Decorative gradient blur */}
@@ -171,7 +178,7 @@ export function Footer() {
               className="flex items-center gap-3 font-display text-lg font-semibold tracking-tight text-text-primary transition-opacity hover:opacity-80 w-fit"
             >
               <div className="relative h-10 w-10 overflow-hidden rounded-xl bg-white/[0.05] p-1.5 ring-1 ring-white/10">
-                <Image src="/logos/SBG_logo.png" alt="AWS SBG Logo" fill sizes="40px" className="object-contain p-1" />
+                <Image src="/logos/SBG_logo.png" alt="AWS SBG Logo" fill className="object-contain p-1" />
               </div>
               AWS Student Builder Group
             </Link>
